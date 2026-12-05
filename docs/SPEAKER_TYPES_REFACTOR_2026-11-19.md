@@ -176,3 +176,11 @@ speak_engl has NOT been updated to consume the new API yet — that's the next s
 3. **Don't invent syntax.** `Role.RecordSpeakerA`, `type X = A | B` — if you're not 100% sure Gleam has this, compile a 3-line probe first.
 4. **Don't use `role` as a variable name for a label.** A role is what someone does (treating, instructing, questioning). A label is a single-letter mark at the start of a line. They're different concepts.
 5. **Don't commit half-finished refactors.** Every step in this file was tested before moving to the next. No commits until everything compiled green.
+
+---
+
+**Note (2026-12-05)**: This document records the type refactor of 2026-11-19.
+The very next commit (`e4aa55e`, 2026-11-20) replaced the JSON manifest with ETF
+(`erlang:term_to_binary`), so the string-encoded "D"/"P" manifest boundary
+problem described in section 3 above is now entirely gone — the manifest
+preserves `SpeakerLabel` variants natively.

@@ -69,7 +69,7 @@ unambiguously, even when whisper mishears 1-2 words.
    **GUARANTEES transcript turn count == split count** by design — we never
    drop a turn; if clamping would zero it we expand to `min_turn_gap` instead.
 8. **ffmpeg split** — `-ss start -t duration` per turn
-9. **manifest.json** — per-turn audio_path, timestamps, role, text
+9. **manifest.etf** — whole Manifest container serialised via `term_to_binary`
 
 ### Word matching details
 
@@ -128,5 +128,5 @@ src/alignment/
 ├── whisper_driver.gleam       # Word timestamps from whisper_cpp
 ├── aligner.gleam              # Pipeline orchestrator
 ├── splitter.gleam             # ffmpeg extraction
-└── manifest.gleam             # JSON writer
+└── manifest.gleam             # ETF writer (term_to_binary)
 ```

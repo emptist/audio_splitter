@@ -1,9 +1,9 @@
 # audio_splitter
 
 Offline Gleam tool that takes a long dialogue mp3 + its transcript, and splits
-it into per-turn mp3 clips with a JSON manifest. Uses whisper_cpp word
-timestamps + **trigram anchor alignment** — accurate even when whisper
-hallucinates text (timestamps come from audio, not text quality).
+it into per-turn mp3 clips with an ETF (OTP External Term Format) manifest.
+Uses whisper_cpp word timestamps + **trigram anchor alignment** — accurate even
+when whisper hallucinates text (timestamps come from audio, not text quality).
 
 Generic: works with any `D:`/`P:` speaker-prefix dialogue transcript format.
 No dependency on speak_engl or any other domain.
@@ -42,7 +42,7 @@ gleam run -m audio_splitter/batch /path/to/assets_dir
 #   assets_dir/split/<dialogue_id>/ — output (one manifest + per-turn mp3 per dialogue)
 ```
 
-The batch runner skips any dialogue that already has a `manifest.json` in its split
+The batch runner skips any dialogue that already has a `manifest.etf` in its split
 output directory, so it's safe to re-run — it picks up where it left off.
 
 #### Shell loop (fallback — slower, whisper reloads per dialogue)
@@ -62,31 +62,24 @@ done
 
 ```
 out/GAS0001/
-├── turn_0000.mp3      # ffmpeg -c copy lossless extraction
+├── turn_0000.mp3      # ffmpeg -ss -t lossless frame extraction
 ├── turn_0001.mp3
 ├── ...
-└── manifest.json
+└── manifest.etf       # OTP External Term Format binary (term_to_binary)
 ```
 
-manifest.json:
-```json
-{
-  "dialogue_id": "GAS0001",
-  "audio_file": "GAS0001.mp3",
-  "duration_s": 570.8,
-  "turn_count": 75,
-  "turns": [
-    {
-      "index": 0,
-      "role": "D",
-      "text": "What brings you in today?",
-      "word_count": 5,
-      "audio_start_s": 0.0,
-      "audio_end_s": 4.8,
-      "duration_s": 4.8,
-      "audio_path": "turn_0000.mp3"
-    }
-  ]
+manifest.etf is a single `term_to_binary` blob of the `Manifest` container type.
+Every field — `SpeakerLabel` variant, `Float` precision, `Confidence` tag — is
+preserved intact; no JSON codec, no string downgrades. Read it back with
+`erlang:binary_to_term/1`:
+
+```gleam
+import gleam/dynamic/decode as decode
+
+let bits = ... // file_io.read_binary("manifest.etf")
+case decode.run(bits, decode.any) {
+  Ok(term) -> // term is the full Manifest container
+  Error(_) -> // decode failed
 }
 ```
 
@@ -116,7 +109,7 @@ See [docs/ALIGNMENT_ALGORITHM.md](docs/ALIGNMENT_ALGORITHM.md) for details.
 7. **clamp_aligned_to_duration** — ensure no turn extends past audio end;
    **guarantees transcript turn count == split count** (never drops turns)
 8. **ffmpeg split** — `-ss start -t duration` per turn (lossless, instant)
-9. **manifest.json** — written alongside the clips
+9. **manifest.etf** — whole `Manifest` container serialised via `term_to_binary`
 
 ## Confidence levels
 
@@ -148,7 +141,7 @@ src/
     ├── trigram_alignment.gleam        # Slide 6-word anchor through whisper stream, score positions
     ├── aligner.gleam                  # Pipeline orchestrator — extract → match → enforce monotonic
     ├── splitter.gleam                 # ffmpeg extraction
-    └── manifest.gleam                 # JSON manifest writer
+    └── manifest.gleam                 # ETF manifest writer (term_to_binary)
 ```
 
 Module names: `audio_splitter`, `audio_splitter.batch`, `audio_splitter.aligner`, etc.
@@ -197,7 +190,6 @@ gleam publish                              # publish to hex.pm
 |---------|---------|
 | `gleam_stdlib` | Standard library |
 | `gleam_erlang` | Erlang interop (atom, charlist, lists:seq) |
-| `gleam_json` | JSON encoding |
 | `gleam_regexp` | regex-based tokenization + normalization (by lpil) |
 | `edit_distance` | Pure-Gleam levenshtein for fuzzy matching (v3.0.1) |
 | `whisper_cpp` | whisper.cpp speech-to-text NIF (>= 0.5.0) |
@@ -205,6 +197,24 @@ gleam publish                              # publish to hex.pm
 
 ## Version history
 
+- **v2.0.3** — Maintenance cleanup + formatting:
+  - Removed now-unused `gleam_json` dependency (the ETF migration made it dead weight).
+  - Applied `gleam format` to all source and test modules.
+- **v2.0.1** — ETF manifest migration:
+  - Replaced hand-written JSON codec (gleam/json) with `erlang:term_to_binary`.
+    The whole `Manifest` container serialises in one call; `SpeakerLabel`,
+    `Float` precision, and `Confidence` tags preserved intact — no codec layer.
+  - Added `file_io.write_binary` for BitArray output.
+  - New output file: `manifest.etf` (OTP External Term Format).
+- **v2.0.0** — Breaking type refactor:
+  - `Role { Doctor Patient }` → `SpeakerA`, `SpeakerB` (generic positions)
+    plus `Doctor = SpeakerA`, `Patient = SpeakerB` domain aliases and
+    `SpeakerLabel` sum type wrapping them.
+  - `Turn.role` → `Turn.speaker_label`; `role_letter` → `label_letter`.
+  - Allows reuse in any two-way dialogue domain, not just medical English.
+- **v1.2.1** — Added `--limit N` flag to batch CLI to cap dialogue count per run.
+- **v1.2.0** — Broke single-module consolidation into the 12-module layout, plus
+  batch CLI and UTF-16 LE/BE transcript decoder.
 - **v1.1.0** — Major upgrade (trigram + batch + UTF-16):
   - Replaced old proportional + silence-gap algorithm with trigram anchor matching.
     Each boundary verified by sliding 3-word tail + 3-word head anchor through
@@ -218,5 +228,5 @@ gleam publish                              # publish to hex.pm
     No hand-written Erlang code.
   - Fixed `file_exists` helper (was always returning `True`).
   - Added `edit_distance` + `gleam_regexp` deps.
-- **v1.0.1** — Initial release: ffmpeg decode, whisper transcribe,
+- **v1.0.0** — Initial release: ffmpeg decode, whisper transcribe,
   proportional + silence-gap alignment, per-turn mp3 split, JSON manifest.
