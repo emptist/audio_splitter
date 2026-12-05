@@ -29,11 +29,11 @@
 ////
 //// Output type: BoundaryAnchor — carries everything trigram_alignment needs.
 
-import gleam/list
-import gleam/int
-import gleam/string
 import audio_splitter/dialogue_types.{type Turn}
 import audio_splitter/word_matcher.{type Token, tokenize}
+import gleam/int
+import gleam/list
+import gleam/string
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -57,8 +57,12 @@ pub type BoundaryAnchor {
 // ── Constants ──────────────────────────────────────────────────────────────
 
 const tail_words: Int = 1
+
 const head_words: Int = 2
-const window_pct: Float = 0.05     // ±5% search window around expected index
+
+const window_pct: Float = 0.05
+
+// ±5% search window around expected index
 
 // ── Public API ──────────────────────────────────────────────────────────────
 
@@ -69,15 +73,18 @@ const window_pct: Float = 0.05     // ±5% search window around expected index
 ///   2. ratio = whisper_total_words / transcript_total_words
 ///   3. Walk adjacent turn pairs, accumulating word count so far
 ///   4. For each pair: extract tail/head tokens, expected whisper index
-pub fn extract_anchors(turns: List(Turn), whisper_total_words: Int) -> List(BoundaryAnchor) {
-  let transcript_total = list.fold(turns, 0, fn(acc, t) {
-    acc + count_words_in_turn(t)
-  })
+pub fn extract_anchors(
+  turns: List(Turn),
+  whisper_total_words: Int,
+) -> List(BoundaryAnchor) {
+  let transcript_total =
+    list.fold(turns, 0, fn(acc, t) { acc + count_words_in_turn(t) })
   case transcript_total, whisper_total_words {
     0, _ -> []
     _, 0 -> []
     _, _ -> {
-      let ratio = int.to_float(whisper_total_words) /. int.to_float(transcript_total)
+      let ratio =
+        int.to_float(whisper_total_words) /. int.to_float(transcript_total)
       let anchors = build_anchors(turns, ratio, 0, [])
       list.reverse(anchors)
     }
@@ -97,7 +104,10 @@ pub fn count_words_in_turn(t: Turn) -> Int {
 /// Given a BoundaryAnchor and the full whisper word count, return the
 /// (start, end) whisper index search window.
 /// We search only this window — not all whisper words.
-pub fn search_window(anchor: BoundaryAnchor, whisper_total: Int) -> #(Int, Int) {
+pub fn search_window(
+  anchor: BoundaryAnchor,
+  whisper_total: Int,
+) -> #(Int, Int) {
   let center = anchor.expected_whisper_index
   let half_window = int.to_float(whisper_total) *. window_pct
   let lower = floor(center -. half_window)
@@ -132,13 +142,14 @@ fn build_anchors(
       let boundary_transcript_pos = cumulative_words + prev_word_count
       let expected = int.to_float(boundary_transcript_pos) *. ratio
 
-      let anchor = BoundaryAnchor(
-        turn_before_index: prev.index,
-        turn_after_index: next.index,
-        last_tokens: tail,
-        first_tokens: head,
-        expected_whisper_index: expected,
-      )
+      let anchor =
+        BoundaryAnchor(
+          turn_before_index: prev.index,
+          turn_after_index: next.index,
+          last_tokens: tail,
+          first_tokens: head,
+          expected_whisper_index: expected,
+        )
 
       let new_cumulative = cumulative_words + prev_word_count
       build_anchors([next, ..rest], ratio, new_cumulative, [anchor, ..acc])

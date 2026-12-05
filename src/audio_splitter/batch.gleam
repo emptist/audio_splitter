@@ -18,6 +18,15 @@
 ////     assets_dir/transcripts/*.txt
 ////     assets_dir/split/<dialogue_id>/turn_NNNN.mp3  ← output
 
+import audio_splitter/aligner
+import audio_splitter/dialogue_types
+import audio_splitter/file_io
+import audio_splitter/manifest
+import audio_splitter/shell.{os_cmd, shell_quote}
+import audio_splitter/splitter
+import audio_splitter/transcript_parser
+import audio_splitter/trigram_alignment as trigram
+import audio_splitter/whisper_driver as whisper
 import gleam/bit_array
 import gleam/erlang/charlist
 import gleam/float
@@ -26,15 +35,6 @@ import gleam/io
 import gleam/list
 import gleam/result
 import gleam/string
-import audio_splitter/dialogue_types as dialogue_types
-import audio_splitter/transcript_parser
-import audio_splitter/whisper_driver as whisper
-import audio_splitter/aligner
-import audio_splitter/trigram_alignment as trigram
-import audio_splitter/splitter
-import audio_splitter/manifest
-import audio_splitter/shell.{os_cmd, shell_quote}
-import audio_splitter/file_io
 
 // ── BEAM externals ──────────────────────────────────────────────────────
 
@@ -102,34 +102,54 @@ fn parse_args(args: List(String)) -> Result(#(String, Int), String) {
   parse_args_loop(args, "", 0)
 }
 
-fn parse_args_loop(args: List(String), dir: String, limit: Int) -> Result(#(String, Int), String) {
+fn parse_args_loop(
+  args: List(String),
+  dir: String,
+  limit: Int,
+) -> Result(#(String, Int), String) {
   case args {
-    [] -> case dir {
-      "" -> Error("Usage: gleam run -m audio_splitter/batch <assets_dir> [--limit N]")
-      _ -> Ok(#(dir, limit))
-    }
-    [head, ..tail] -> case head {
-      "--limit" -> case tail {
-        [n_str, ..rest] -> case int.parse(n_str) {
-          Ok(n) -> parse_args_loop(rest, dir, n)
-          Error(_) -> Error("--limit requires an integer, got: " <> n_str)
-        }
-        _ -> Error("--limit requires an argument")
+    [] ->
+      case dir {
+        "" ->
+          Error(
+            "Usage: gleam run -m audio_splitter/batch <assets_dir> [--limit N]",
+          )
+        _ -> Ok(#(dir, limit))
       }
-      other -> case string.starts_with(other, "--limit=") {
-        True -> case int.parse(string.drop_start(other, 8)) {
-          Ok(n) -> parse_args_loop(tail, dir, n)
-          Error(_) -> Error("--limit= requires an integer")
-        }
-        False -> case string.starts_with(other, "-") {
-          True -> Error("Unknown flag: " <> other)
-          False -> case dir {
-            "" -> parse_args_loop(tail, other, limit)
-            _ -> Error("Unexpected argument: " <> other <> " (assets_dir already given)")
+    [head, ..tail] ->
+      case head {
+        "--limit" ->
+          case tail {
+            [n_str, ..rest] ->
+              case int.parse(n_str) {
+                Ok(n) -> parse_args_loop(rest, dir, n)
+                Error(_) -> Error("--limit requires an integer, got: " <> n_str)
+              }
+            _ -> Error("--limit requires an argument")
           }
-        }
+        other ->
+          case string.starts_with(other, "--limit=") {
+            True ->
+              case int.parse(string.drop_start(other, 8)) {
+                Ok(n) -> parse_args_loop(tail, dir, n)
+                Error(_) -> Error("--limit= requires an integer")
+              }
+            False ->
+              case string.starts_with(other, "-") {
+                True -> Error("Unknown flag: " <> other)
+                False ->
+                  case dir {
+                    "" -> parse_args_loop(tail, other, limit)
+                    _ ->
+                      Error(
+                        "Unexpected argument: "
+                        <> other
+                        <> " (assets_dir already given)",
+                      )
+                  }
+              }
+          }
       }
-    }
   }
 }
 
@@ -145,19 +165,21 @@ fn run_batch(assets_dir: String, limit: Int) -> Nil {
   let total = list.length(all_mp3s)
 
   // Pre-scan: find pending (not yet done, has transcript)
-  let pending_ids = list.filter_map(all_mp3s, fn(mp3) {
-    let id = extract_id(mp3)
-    let out_path = split_dir <> "/" <> id
-    let txt_path = txt_dir <> "/" <> id <> ".txt"
-    case !is_already_done(out_path) && file_exists(txt_path) {
-      True -> Ok(id)
-      False -> Error(Nil)
-    }
-  })
-  let pending = list.map(pending_ids, fn(id) {
-    let mp3 = audio_dir <> "/" <> id <> ".mp3"
-    #(mp3, id)
-  })
+  let pending_ids =
+    list.filter_map(all_mp3s, fn(mp3) {
+      let id = extract_id(mp3)
+      let out_path = split_dir <> "/" <> id
+      let txt_path = txt_dir <> "/" <> id <> ".txt"
+      case !is_already_done(out_path) && file_exists(txt_path) {
+        True -> Ok(id)
+        False -> Error(Nil)
+      }
+    })
+  let pending =
+    list.map(pending_ids, fn(id) {
+      let mp3 = audio_dir <> "/" <> id <> ".mp3"
+      #(mp3, id)
+    })
 
   let already_done = total - list.length(pending)
   let remaining = list.length(pending)
@@ -183,11 +205,31 @@ fn run_batch(assets_dir: String, limit: Int) -> Nil {
   io.println("  ✅ already done:  " <> int.to_string(already_done))
   io.println("  🆕 remaining:     " <> int.to_string(remaining))
   case limit <= 0 {
-    True -> io.println("  → will process ALL " <> int.to_string(remaining) <> " (unbounded, use --limit N to bound)")
-    False -> case to_process == remaining {
-      True -> io.println("  → will process all " <> int.to_string(to_process) <> " (limit covers everything)")
-      False -> io.println("  → will process " <> int.to_string(to_process) <> " of " <> int.to_string(remaining) <> " (limit=" <> int.to_string(limit) <> ")")
-    }
+    True ->
+      io.println(
+        "  → will process ALL "
+        <> int.to_string(remaining)
+        <> " (unbounded, use --limit N to bound)",
+      )
+    False ->
+      case to_process == remaining {
+        True ->
+          io.println(
+            "  → will process all "
+            <> int.to_string(to_process)
+            <> " (limit covers everything)",
+          )
+        False ->
+          io.println(
+            "  → will process "
+            <> int.to_string(to_process)
+            <> " of "
+            <> int.to_string(remaining)
+            <> " (limit="
+            <> int.to_string(limit)
+            <> ")",
+          )
+      }
   }
   io.println("")
 
@@ -196,26 +238,34 @@ fn run_batch(assets_dir: String, limit: Int) -> Nil {
   let indices = lists_seq(1, to_process)
   let with_index = list.zip(will_process, indices)
 
-  let initial = BatchState(
-    total: total,
-    ok_count: 0,
-    fail_count: 0,
-    skip_count: 0,
-    exact_total: 0,
-    fuzzy_total: 0,
-    fallback_total: 0,
-    fallback_dialogues: [],
-    fail_details: [],
-  )
+  let initial =
+    BatchState(
+      total: total,
+      ok_count: 0,
+      fail_count: 0,
+      skip_count: 0,
+      exact_total: 0,
+      fuzzy_total: 0,
+      fallback_total: 0,
+      fallback_dialogues: [],
+      fail_details: [],
+    )
 
-  let final_state = list.fold(with_index, initial, fn(state, pair) {
-    let #(#(mp3_path, dialogue_id), idx) = pair
-    let txt_path = txt_dir <> "/" <> dialogue_id <> ".txt"
-    let out_path = split_dir <> "/" <> dialogue_id
-    let tag = "[" <> int.to_string(idx) <> "/" <> int.to_string(to_process) <> "] " <> dialogue_id
+  let final_state =
+    list.fold(with_index, initial, fn(state, pair) {
+      let #(#(mp3_path, dialogue_id), idx) = pair
+      let txt_path = txt_dir <> "/" <> dialogue_id <> ".txt"
+      let out_path = split_dir <> "/" <> dialogue_id
+      let tag =
+        "["
+        <> int.to_string(idx)
+        <> "/"
+        <> int.to_string(to_process)
+        <> "] "
+        <> dialogue_id
 
-    run_pipeline(state, mp3_path, txt_path, out_path, dialogue_id, tag)
-  })
+      run_pipeline(state, mp3_path, txt_path, out_path, dialogue_id, tag)
+    })
 
   print_summary(final_state, to_process, remaining, already_done)
 }
@@ -232,7 +282,8 @@ fn run_pipeline(
 
   let result = process_one(audio_path, transcript_path, output_dir)
 
-  let elapsed_ms = int.divide(monotonic_time() - t0, 1_000_000) |> result.unwrap(0)
+  let elapsed_ms =
+    int.divide(monotonic_time() - t0, 1_000_000) |> result.unwrap(0)
   // Convert ms seconds. float.from_int doesn't exist in Gleam 1.19,
   // so we compute with integer division for seconds display.
   let elapsed_s = int.divide(elapsed_ms, 1000) |> result.unwrap(0)
@@ -243,42 +294,57 @@ fn run_pipeline(
       case stats.mp3_count == transcript_count {
         False -> {
           io.println(
-            tag <> " → FAIL: turn_count=" <> int.to_string(transcript_count) <>
-            " but mp3_count=" <> int.to_string(stats.mp3_count),
+            tag
+            <> " → FAIL: turn_count="
+            <> int.to_string(transcript_count)
+            <> " but mp3_count="
+            <> int.to_string(stats.mp3_count),
           )
-          BatchState(
-            ..state,
-            fail_count: state.fail_count + 1,
-            fail_details: [dialogue_id <> ": count mismatch", ..state.fail_details],
-          )
+          BatchState(..state, fail_count: state.fail_count + 1, fail_details: [
+            dialogue_id <> ": count mismatch",
+            ..state.fail_details
+          ])
         }
         True -> {
-          let state = BatchState(
-            ..state,
-            ok_count: state.ok_count + 1,
-            exact_total: state.exact_total + stats.exact,
-            fuzzy_total: state.fuzzy_total + stats.fuzzy,
-            fallback_total: state.fallback_total + stats.fallback,
-          )
+          let state =
+            BatchState(
+              ..state,
+              ok_count: state.ok_count + 1,
+              exact_total: state.exact_total + stats.exact,
+              fuzzy_total: state.fuzzy_total + stats.fuzzy,
+              fallback_total: state.fallback_total + stats.fallback,
+            )
 
           let state = case stats.fallback > 0 {
-            True -> BatchState(
-              ..state,
-              fallback_dialogues: [#(dialogue_id, stats.fallback), ..state.fallback_dialogues],
-            )
+            True ->
+              BatchState(..state, fallback_dialogues: [
+                #(dialogue_id, stats.fallback),
+                ..state.fallback_dialogues
+              ])
             False -> state
           }
 
           case stats.fallback > 0 {
-            True -> io.println(
-              tag <> " → OK (" <> format_s(elapsed_s) <> "s) ⚠️ " <>
-              int.to_string(stats.fallback) <> " fb — " <>
-              int.to_string(stats.mp3_count) <> " mp3s",
-            )
-            False -> io.println(
-              tag <> " → OK (" <> format_s(elapsed_s) <> "s) — " <>
-              int.to_string(stats.mp3_count) <> " mp3s",
-            )
+            True ->
+              io.println(
+                tag
+                <> " → OK ("
+                <> format_s(elapsed_s)
+                <> "s) ⚠️ "
+                <> int.to_string(stats.fallback)
+                <> " fb — "
+                <> int.to_string(stats.mp3_count)
+                <> " mp3s",
+              )
+            False ->
+              io.println(
+                tag
+                <> " → OK ("
+                <> format_s(elapsed_s)
+                <> "s) — "
+                <> int.to_string(stats.mp3_count)
+                <> " mp3s",
+              )
           }
 
           state
@@ -287,11 +353,10 @@ fn run_pipeline(
     }
     Error(msg) -> {
       io.println(tag <> " → FAIL: " <> msg)
-      BatchState(
-        ..state,
-        fail_count: state.fail_count + 1,
-        fail_details: [dialogue_id <> ": " <> msg, ..state.fail_details],
-      )
+      BatchState(..state, fail_count: state.fail_count + 1, fail_details: [
+        dialogue_id <> ": " <> msg,
+        ..state.fail_details
+      ])
     }
   }
 }
@@ -318,36 +383,50 @@ fn process_one(
       let pcm_path = audio_path <> ".pcm"
       use _ <- result.try(decode_mp3_to_pcm(audio_path, pcm_path))
 
-      use pcm <- result.try(file_io.read_binary(pcm_path)
-        |> result.map_error(fn(e) { describe_file_error(e) }))
+      use pcm <- result.try(
+        file_io.read_binary(pcm_path)
+        |> result.map_error(fn(e) { describe_file_error(e) }),
+      )
       use transcription <- result.try(
         whisper.transcribe_pcm(pcm, whisper.default_opts())
-        |> result.map_error(fn(e) { describe_whisper_error(e) })
+        |> result.map_error(fn(e) { describe_whisper_error(e) }),
       )
       let all_words = aligner.transcription_words(transcription)
 
       use aligned <- result.try(
         aligner.align_turns(turns, all_words, actual_duration)
-        |> result.map_error(fn(e) { describe_align_error(e) })
+        |> result.map_error(fn(e) { describe_align_error(e) }),
       )
       let aligned = clamp_aligned_to_duration(aligned, actual_duration)
 
-      use _ <- result.try(file_io.make_dir(output_dir)
-        |> result.map_error(fn(e) { describe_file_error(e) }))
-      let split_tasks = list.map(aligned, fn(t) {
-        #(t.audio_start_s, t.audio_end_s, output_dir <> "/" <> dialogue_types.turn_filename(t.index))
-      })
-      use _ <- result.try(splitter.batch_split(audio_path, split_tasks)
-        |> result.map_error(fn(e) { describe_splitter_error(e) }))
+      use _ <- result.try(
+        file_io.make_dir(output_dir)
+        |> result.map_error(fn(e) { describe_file_error(e) }),
+      )
+      let split_tasks =
+        list.map(aligned, fn(t) {
+          #(
+            t.audio_start_s,
+            t.audio_end_s,
+            output_dir <> "/" <> dialogue_types.turn_filename(t.index),
+          )
+        })
+      use _ <- result.try(
+        splitter.batch_split(audio_path, split_tasks)
+        |> result.map_error(fn(e) { describe_splitter_error(e) }),
+      )
 
-      use _ <- result.try(manifest.write_manifest(
-        dialogue_id,
-        filename_from_path(audio_path),
-        filename_from_path(transcript_path),
-        transcription.duration_s,
-        aligned,
-        output_dir,
-      ) |> result.map_error(fn(e) { describe_file_error(e) }))
+      use _ <- result.try(
+        manifest.write_manifest(
+          dialogue_id,
+          filename_from_path(audio_path),
+          filename_from_path(transcript_path),
+          transcription.duration_s,
+          aligned,
+          output_dir,
+        )
+        |> result.map_error(fn(e) { describe_file_error(e) }),
+      )
 
       let _ = file_io.delete_path(pcm_path)
 
@@ -383,8 +462,13 @@ fn clamp_aligned_to_duration(
     }
     [
       aligner.AlignedTurn(
-        index: t.index, speaker_label: t.speaker_label, text: t.text, word_count: t.word_count,
-        audio_start_s: clamped_start, audio_end_s: clamped_end, confidence: t.confidence,
+        index: t.index,
+        speaker_label: t.speaker_label,
+        text: t.text,
+        word_count: t.word_count,
+        audio_start_s: clamped_start,
+        audio_end_s: clamped_end,
+        confidence: t.confidence,
       ),
       ..acc
     ]
@@ -493,10 +577,11 @@ fn pair_bytes_be(bytes: List(Int), acc: List(Int)) -> List(Int) {
 /// Falls back to Latin-1 (each byte = codepoint) if UTF-8 is invalid.
 fn decode_utf8_bytes(bytes: List(Int)) -> Result(String, String) {
   // Reconstruct BitArray from byte list using binary append
-  let bitarray = list.fold(bytes, <<>>, fn(acc, b) {
-    let byte_bits: BitArray = <<b:8>>
-    bit_array.append(acc, byte_bits)
-  })
+  let bitarray =
+    list.fold(bytes, <<>>, fn(acc, b) {
+      let byte_bits: BitArray = <<b:8>>
+      bit_array.append(acc, byte_bits)
+    })
   case bit_array.to_string(bitarray) {
     Ok(s) -> Ok(s)
     Error(_) -> {
@@ -515,8 +600,11 @@ fn cps_to_string(cps: List(Int)) -> Result(String, String) {
 
 fn decode_mp3_to_pcm(input: String, output: String) -> Result(Nil, String) {
   let cmd =
-    "ffmpeg -hide_banner -loglevel error -y -i " <> shell_quote(input) <>
-    " -f f32le -ac 1 -ar 16000 " <> shell_quote(output) <> " 2>&1"
+    "ffmpeg -hide_banner -loglevel error -y -i "
+    <> shell_quote(input)
+    <> " -f f32le -ac 1 -ar 16000 "
+    <> shell_quote(output)
+    <> " 2>&1"
   let result = os_cmd(charlist.from_string(cmd)) |> charlist.to_string
   case result {
     "" -> Ok(Nil)
@@ -526,9 +614,11 @@ fn decode_mp3_to_pcm(input: String, output: String) -> Result(Nil, String) {
 
 fn probe_duration(path: String) -> Result(Float, String) {
   let cmd =
-    "ffprobe -v error -show_entries format=duration -of csv=p=0 " <>
-    shell_quote(path) <> " 2>&1"
-  let out = os_cmd(charlist.from_string(cmd)) |> charlist.to_string |> string.trim
+    "ffprobe -v error -show_entries format=duration -of csv=p=0 "
+    <> shell_quote(path)
+    <> " 2>&1"
+  let out =
+    os_cmd(charlist.from_string(cmd)) |> charlist.to_string |> string.trim
   case float.parse(out) {
     Ok(d) -> Ok(d)
     Error(_) -> Error("ffprobe: " <> out)
@@ -562,16 +652,26 @@ fn print_summary(
   io.println("═══════════════════════════════════════════════════════")
   io.println("FINAL SUMMARY")
   io.println("═══════════════════════════════════════════════════════")
-  io.println("Processed:  " <> int.to_string(to_process) <> " (of " <> int.to_string(remaining) <> " remaining)")
+  io.println(
+    "Processed:  "
+    <> int.to_string(to_process)
+    <> " (of "
+    <> int.to_string(remaining)
+    <> " remaining)",
+  )
   io.println("OK:         " <> int.to_string(state.ok_count))
   io.println("FAIL:       " <> int.to_string(state.fail_count))
   io.println("")
   case state.ok_count + state.fail_count == 0 {
     True -> Nil
-    False -> case remaining > to_process {
-      True -> io.println("  🔜 left for next run: " <> int.to_string(remaining - to_process))
-      False -> io.println("  🎉 all done!")
-    }
+    False ->
+      case remaining > to_process {
+        True ->
+          io.println(
+            "  🔜 left for next run: " <> int.to_string(remaining - to_process),
+          )
+        False -> io.println("  🎉 all done!")
+      }
   }
   io.println("")
   io.println("Confidence:")
@@ -582,14 +682,18 @@ fn print_summary(
     True -> {
       let good = state.exact_total + state.fuzzy_total
       let good_pct = int.divide(good * 100, total_confs) |> result.unwrap(0)
-      let fb_pct = int.divide(state.fallback_total * 100, total_confs) |> result.unwrap(0)
+      let fb_pct =
+        int.divide(state.fallback_total * 100, total_confs) |> result.unwrap(0)
       io.println(
-        "  Good:     " <> int.to_string(good) <> "/" <> int.to_string(total_confs) <>
-        " (" <> int.to_string(good_pct) <> "%)",
+        "  Good:     "
+        <> int.to_string(good)
+        <> "/"
+        <> int.to_string(total_confs)
+        <> " ("
+        <> int.to_string(good_pct)
+        <> "%)",
       )
-      io.println(
-        "  Fallback: " <> int.to_string(fb_pct) <> "%",
-      )
+      io.println("  Fallback: " <> int.to_string(fb_pct) <> "%")
     }
     False -> Nil
   }
@@ -635,7 +739,9 @@ fn describe_align_error(e: aligner.AlignError) -> String {
 }
 
 fn describe_splitter_error(e: splitter.SplitterError) -> String {
-  case e { splitter.SplitFailed(m) -> m }
+  case e {
+    splitter.SplitFailed(m) -> m
+  }
 }
 
 fn describe_file_error(e: file_io.FileError) -> String {

@@ -7,6 +7,7 @@
 ////
 //// Model caching: Erlang persistent_term, one ~500ms load per OTP session.
 
+import audio_splitter/shell.{os_cmd}
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -16,7 +17,6 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
-import audio_splitter/shell.{os_cmd}
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -28,7 +28,13 @@ pub opaque type WhisperModel {
 }
 
 pub type Word {
-  Word(text: String, start: Float, end: Float, probability: Float, segment_index: Int)
+  Word(
+    text: String,
+    start: Float,
+    end: Float,
+    probability: Float,
+    segment_index: Int,
+  )
 }
 
 pub type Segment {
@@ -115,11 +121,8 @@ pub fn transcribe_pcm(
 ) -> Result(Transcription, WhisperError) {
   use WhisperModel(model_raw) <- result.try(get_cached_model())
   let nif_opts = build_nif_opts(opts)
-  let nif_result = whisper_transcribe_nif(
-    model_raw,
-    #(atom.create("pcm_f32"), pcm),
-    nif_opts,
-  )
+  let nif_result =
+    whisper_transcribe_nif(model_raw, #(atom.create("pcm_f32"), pcm), nif_opts)
   decode_transcription(nif_result)
 }
 
@@ -134,7 +137,10 @@ fn build_nif_opts(opts: WhisperOpts) -> List(#(atom.Atom, dynamic.Dynamic)) {
     False -> base
   }
   case opts.initial_prompt {
-    Some(prompt) -> [#(atom.create("initial_prompt"), dynamic.string(prompt)), ..with_ts]
+    Some(prompt) -> [
+      #(atom.create("initial_prompt"), dynamic.string(prompt)),
+      ..with_ts
+    ]
     None -> with_ts
   }
 }
@@ -183,7 +189,9 @@ fn ensure_whisper_started() -> Nil {
 
 // ── Transcription decoding ─────────────────────────────────────────────────
 
-fn decode_transcription(raw: dynamic.Dynamic) -> Result(Transcription, WhisperError) {
+fn decode_transcription(
+  raw: dynamic.Dynamic,
+) -> Result(Transcription, WhisperError) {
   case decode.run(raw, decode.at([0], atom.decoder())) {
     Ok(tag) -> {
       case atom.to_string(tag) {
@@ -200,11 +208,23 @@ fn decode_transcription(raw: dynamic.Dynamic) -> Result(Transcription, WhisperEr
   }
 }
 
-fn decode_transcription_map(map: dynamic.Dynamic) -> Result(Transcription, WhisperError) {
-  let text_s = decode.run(maps_get(atom.create("text"), map, dynamic.nil()), decode.string)
-  let lang_s = decode.run(maps_get(atom.create("language"), map, dynamic.nil()), decode.string)
-  let dur_f = decode.run(maps_get(atom.create("duration_s"), map, dynamic.nil()), decode.float)
-  let segments = decode_segments(maps_get(atom.create("segments"), map, dynamic.nil()))
+fn decode_transcription_map(
+  map: dynamic.Dynamic,
+) -> Result(Transcription, WhisperError) {
+  let text_s =
+    decode.run(maps_get(atom.create("text"), map, dynamic.nil()), decode.string)
+  let lang_s =
+    decode.run(
+      maps_get(atom.create("language"), map, dynamic.nil()),
+      decode.string,
+    )
+  let dur_f =
+    decode.run(
+      maps_get(atom.create("duration_s"), map, dynamic.nil()),
+      decode.float,
+    )
+  let segments =
+    decode_segments(maps_get(atom.create("segments"), map, dynamic.nil()))
 
   case text_s, lang_s, dur_f, segments {
     Ok(text), Ok(lang), Ok(dur), Ok(segs) ->
@@ -213,7 +233,9 @@ fn decode_transcription_map(map: dynamic.Dynamic) -> Result(Transcription, Whisp
   }
 }
 
-fn decode_segments(raw: dynamic.Dynamic) -> Result(List(Segment), WhisperError) {
+fn decode_segments(
+  raw: dynamic.Dynamic,
+) -> Result(List(Segment), WhisperError) {
   case decode.run(raw, decode.list(decode.dynamic)) {
     Ok(seg_list) -> {
       let indices = build_index_list(list.length(seg_list))
@@ -235,36 +257,59 @@ fn build_index_list(n: Int) -> List(Int) {
 @external(erlang, "lists", "seq")
 fn lists_seq(from: Int, to: Int) -> List(Int)
 
-fn decode_segment(raw: dynamic.Dynamic, seg_idx: Int) -> Result(Segment, WhisperError) {
-  let text_s = decode.run(maps_get(atom.create("text"), raw, dynamic.nil()), decode.string)
-  let start_f = decode.run(maps_get(atom.create("start"), raw, dynamic.nil()), decode.float)
-  let end_f = decode.run(maps_get(atom.create("end"), raw, dynamic.nil()), decode.float)
-  let words = decode_words(maps_get(atom.create("words"), raw, dynamic.nil()), seg_idx)
+fn decode_segment(
+  raw: dynamic.Dynamic,
+  seg_idx: Int,
+) -> Result(Segment, WhisperError) {
+  let text_s =
+    decode.run(maps_get(atom.create("text"), raw, dynamic.nil()), decode.string)
+  let start_f =
+    decode.run(maps_get(atom.create("start"), raw, dynamic.nil()), decode.float)
+  let end_f =
+    decode.run(maps_get(atom.create("end"), raw, dynamic.nil()), decode.float)
+  let words =
+    decode_words(maps_get(atom.create("words"), raw, dynamic.nil()), seg_idx)
 
   case text_s, start_f, end_f, words {
-    Ok(t), Ok(s), Ok(e), Ok(w) -> Ok(Segment(text: t, start: s, end: e, words: w))
+    Ok(t), Ok(s), Ok(e), Ok(w) ->
+      Ok(Segment(text: t, start: s, end: e, words: w))
     _, _, _, _ -> Error(DecodeFailed("could not decode segment"))
   }
 }
 
-fn decode_words(raw: dynamic.Dynamic, seg_idx: Int) -> Result(List(Word), WhisperError) {
+fn decode_words(
+  raw: dynamic.Dynamic,
+  seg_idx: Int,
+) -> Result(List(Word), WhisperError) {
   case raw == dynamic.nil() {
     True -> Ok([])
-    False -> case decode.run(raw, decode.list(decode.dynamic)) {
-      Ok(wlist) -> list.try_map(wlist, fn(r) { decode_word(r, seg_idx) })
-      Error(_) -> Error(DecodeFailed("could not decode words list"))
-    }
+    False ->
+      case decode.run(raw, decode.list(decode.dynamic)) {
+        Ok(wlist) -> list.try_map(wlist, fn(r) { decode_word(r, seg_idx) })
+        Error(_) -> Error(DecodeFailed("could not decode words list"))
+      }
   }
 }
 
-fn decode_word(raw: dynamic.Dynamic, seg_idx: Int) -> Result(Word, WhisperError) {
-  let text_r = decode.run(maps_get(atom.create("text"), raw, dynamic.nil()), decode.string)
-  let start_r = decode.run(maps_get(atom.create("start"), raw, dynamic.nil()), decode.float)
-  let end_r = decode.run(maps_get(atom.create("end"), raw, dynamic.nil()), decode.float)
-  let prob_r = decode.run(maps_get(atom.create("probability"), raw, dynamic.nil()), decode.float)
+fn decode_word(
+  raw: dynamic.Dynamic,
+  seg_idx: Int,
+) -> Result(Word, WhisperError) {
+  let text_r =
+    decode.run(maps_get(atom.create("text"), raw, dynamic.nil()), decode.string)
+  let start_r =
+    decode.run(maps_get(atom.create("start"), raw, dynamic.nil()), decode.float)
+  let end_r =
+    decode.run(maps_get(atom.create("end"), raw, dynamic.nil()), decode.float)
+  let prob_r =
+    decode.run(
+      maps_get(atom.create("probability"), raw, dynamic.nil()),
+      decode.float,
+    )
 
   case text_r, start_r, end_r, prob_r {
-    Ok(t), Ok(s), Ok(e), Ok(p) -> Ok(Word(text: t, start: s, end: e, probability: p, segment_index: seg_idx))
+    Ok(t), Ok(s), Ok(e), Ok(p) ->
+      Ok(Word(text: t, start: s, end: e, probability: p, segment_index: seg_idx))
     _, _, _, _ -> Error(DecodeFailed("could not decode word"))
   }
 }

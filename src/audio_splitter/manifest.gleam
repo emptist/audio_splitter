@@ -10,10 +10,10 @@
 //// infallible within the same VM (all binaries produced here, never
 //// hand-written).
 
-import gleam/list
-import audio_splitter/dialogue_types as dialogue_types
 import audio_splitter/aligner.{type AlignedTurn}
+import audio_splitter/dialogue_types
 import audio_splitter/file_io
+import gleam/list
 
 /// Container type — one per dialogue directory.
 /// Every SpeakerLabel variant, every Float precision, every confidence tag
@@ -53,13 +53,14 @@ pub fn write_manifest(
   turns: List(AlignedTurn),
   output_dir: String,
 ) -> Result(String, file_io.FileError) {
-  let manifest = Manifest(
-    dialogue_id:,
-    audio_file:,
-    transcript_file:,
-    duration_s:,
-    turns: list.map(turns, build_manifest_turn),
-  )
+  let manifest =
+    Manifest(
+      dialogue_id:,
+      audio_file:,
+      transcript_file:,
+      duration_s:,
+      turns: list.map(turns, build_manifest_turn),
+    )
   let path = output_dir <> "/manifest.etf"
   case file_io.write_binary(path, to_etf(manifest)) {
     Ok(_) -> Ok(path)

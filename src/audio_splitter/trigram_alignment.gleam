@@ -20,29 +20,24 @@
 //// Confidence tells you how much to trust each boundary.
 //// Fallback means the trigram didn't match — caller should flag for review.
 
+import audio_splitter/anchor_extractor.{type BoundaryAnchor, search_window}
+import audio_splitter/whisper_driver.{type Word}
+import audio_splitter/word_matcher.{
+  type Token, ExactMatch, FuzzyMatch, NoMatch, PrefixMatch, match_token,
+}
 import gleam/int
 import gleam/list
-import gleam/option.{type Option, Some, None}
-import audio_splitter/word_matcher.{
-  type Token,
-  match_token,
-  ExactMatch,
-  PrefixMatch,
-  FuzzyMatch,
-  NoMatch,
-}
-import audio_splitter/anchor_extractor.{
-  type BoundaryAnchor,
-  search_window,
-}
-import audio_splitter/whisper_driver.{type Word}
+import gleam/option.{type Option, None, Some}
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
 pub type Confidence {
-  Exact     // every trigram token matched exactly
-  Fuzzy     // at least one token matched via jaro/edit distance
-  Fallback  // no trigram matched — we interpolated
+  Exact
+  // every trigram token matched exactly
+  Fuzzy
+  // at least one token matched via jaro/edit distance
+  Fallback
+  // no trigram matched — we interpolated
 }
 
 pub type BoundaryResult {
@@ -61,7 +56,9 @@ pub type BoundaryResult {
 // ── Constants ──────────────────────────────────────────────────────────────
 
 const exact_weight: Float = 1.0
+
 const prefix_weight: Float = 0.8
+
 const fuzzy_weight: Float = 0.5
 
 // ── Public API ──────────────────────────────────────────────────────────────
@@ -78,7 +75,13 @@ pub fn align_boundaries(
   let whisper_starts = list.map(whisper_words, fn(w) { w.start })
   let whisper_ends = list.map(whisper_words, fn(w) { w.end })
   list.map(anchors, fn(anchor) {
-    find_one_boundary(anchor, whisper_texts, whisper_starts, whisper_ends, word_count)
+    find_one_boundary(
+      anchor,
+      whisper_texts,
+      whisper_starts,
+      whisper_ends,
+      word_count,
+    )
   })
 }
 
@@ -91,7 +94,15 @@ fn find_one_boundary(
   whisper_ends: List(Float),
   whisper_count: Int,
 ) -> BoundaryResult {
-  case search_trigram(anchor, whisper_texts, whisper_starts, whisper_ends, whisper_count) {
+  case
+    search_trigram(
+      anchor,
+      whisper_texts,
+      whisper_starts,
+      whisper_ends,
+      whisper_count,
+    )
+  {
     Some(result) -> result
     None -> fallback_boundary(anchor)
   }
@@ -115,31 +126,40 @@ fn search_trigram(
 
   // All positions in the window
   let positions = range_helper(lo, hi + 1)
-  let scored = list.map(positions, fn(i) {
-    score_position(anchor, whisper_texts, i, whisper_count)
-  })
+  let scored =
+    list.map(positions, fn(i) {
+      score_position(anchor, whisper_texts, i, whisper_count)
+    })
 
   // Pick highest-scoring Some(...)
-  let best = list.fold(scored, None, fn(current, cand) {
-    case cand {
-      Some(#(idx, score)) ->
-        case current {
-          None -> Some(#(idx, score))
-          Some(#(_, cur)) ->
-            case score >. cur {
-              True -> Some(#(idx, score))
-              False -> current
-            }
-        }
-      None -> current
-    }
-  })
+  let best =
+    list.fold(scored, None, fn(current, cand) {
+      case cand {
+        Some(#(idx, score)) ->
+          case current {
+            None -> Some(#(idx, score))
+            Some(#(_, cur)) ->
+              case score >. cur {
+                True -> Some(#(idx, score))
+                False -> current
+              }
+          }
+        None -> current
+      }
+    })
 
   case best {
     None -> None
     Some(#(idx, score)) ->
       case score >=. threshold {
-        True -> Some(build_boundary_result(anchor, whisper_starts, whisper_ends, idx, score))
+        True ->
+          Some(build_boundary_result(
+            anchor,
+            whisper_starts,
+            whisper_ends,
+            idx,
+            score,
+          ))
         False -> None
       }
   }
@@ -159,13 +179,14 @@ fn score_position(
     False -> None
     True -> {
       // Use stdlib list.index_fold — acc, item, index order
-      let score = list.index_fold(combined_tokens, 0.0, fn(total, token, j) {
-        let wtext = nth(whisper_texts, start_idx + j)
-        case wtext {
-          Some(t) -> total +. score_token(token, t)
-          None -> total
-        }
-      })
+      let score =
+        list.index_fold(combined_tokens, 0.0, fn(total, token, j) {
+          let wtext = nth(whisper_texts, start_idx + j)
+          case wtext {
+            Some(t) -> total +. score_token(token, t)
+            None -> total
+          }
+        })
       Some(#(start_idx, score))
     }
   }
@@ -189,7 +210,8 @@ fn build_boundary_result(
   best_idx: Int,
   _score: Float,
 ) -> BoundaryResult {
-  let total_token_count = list.length(anchor.last_tokens) + list.length(anchor.first_tokens)
+  let total_token_count =
+    list.length(anchor.last_tokens) + list.length(anchor.first_tokens)
   let matched_indices = range_helper(best_idx, best_idx + total_token_count)
 
   // Boundary: midpoint between last whisper word of prev turn and first
@@ -197,7 +219,10 @@ fn build_boundary_result(
   //   matched_indices[0..last_n-1] = last_tokens matched at whisper[best_idx..best_idx+last_n-1]
   //   matched_indices[last_n..]   = first_tokens matched at whisper[best_idx+last_n..]
   let last_n = list.length(anchor.last_tokens)
-  case nth(whisper_ends, best_idx + last_n - 1), nth(whisper_starts, best_idx + last_n) {
+  case
+    nth(whisper_ends, best_idx + last_n - 1),
+    nth(whisper_starts, best_idx + last_n)
+  {
     Some(prev_end), Some(next_start) -> {
       let boundary_s = { prev_end +. next_start } /. 2.0
       BoundaryResult(
@@ -208,13 +233,14 @@ fn build_boundary_result(
         matched_whisper_indices: matched_indices,
       )
     }
-    _, _ -> BoundaryResult(
-      turn_before_index: anchor.turn_before_index,
-      turn_after_index: anchor.turn_after_index,
-      boundary_s: nth_or_default(whisper_starts, best_idx, 0.0),
-      confidence: Fuzzy,
-      matched_whisper_indices: matched_indices,
-    )
+    _, _ ->
+      BoundaryResult(
+        turn_before_index: anchor.turn_before_index,
+        turn_after_index: anchor.turn_after_index,
+        boundary_s: nth_or_default(whisper_starts, best_idx, 0.0),
+        confidence: Fuzzy,
+        matched_whisper_indices: matched_indices,
+      )
   }
 }
 
@@ -224,7 +250,8 @@ fn fallback_boundary(anchor: BoundaryAnchor) -> BoundaryResult {
   BoundaryResult(
     turn_before_index: anchor.turn_before_index,
     turn_after_index: anchor.turn_after_index,
-    boundary_s: 0.0,  // caller must fill via interpolation
+    boundary_s: 0.0,
+    // caller must fill via interpolation
     confidence: Fallback,
     matched_whisper_indices: [],
   )

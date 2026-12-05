@@ -26,8 +26,8 @@
 
 import edit_distance.{levenshtein}
 import gleam/list
-import gleam/string
 import gleam/regexp.{from_string, replace, split}
+import gleam/string
 
 // ── BEAM @externals — Elixir String functions (BEAM stdlib, no deps) ─────
 
@@ -64,8 +64,12 @@ const non_word_pattern: String = "[^\\p{L}\\p{N}]+"
 ///   "Definitely." → "definitely"
 const strip_pattern: String = "[^\\p{L}\\p{N}]"
 
-const fuzzy_threshold: Float = 0.85    // jaro >= 0.85 → close enough
-const max_edit_distance: Int = 2       // levenshtein ≤ 2 → close enough
+const fuzzy_threshold: Float = 0.85
+
+// jaro >= 0.85 → close enough
+const max_edit_distance: Int = 2
+
+// levenshtein ≤ 2 → close enough
 
 // ── Public API ──────────────────────────────────────────────────────────────
 
@@ -155,9 +159,12 @@ fn better_match(candidate: MatchResult, current: MatchResult) -> Bool {
     ExactMatch, _ -> True
     _, ExactMatch -> False
     PrefixMatch(prefix_len: la), PrefixMatch(prefix_len: lb) -> la > lb
-    PrefixMatch(_), FuzzyMatch(_, _) -> True        // exact prefix > fuzzy non-prefix
+    PrefixMatch(_), FuzzyMatch(_, _) -> True
+    // exact prefix > fuzzy non-prefix
     FuzzyMatch(_, _), PrefixMatch(_) -> False
-    FuzzyMatch(score: sa, edit_distance: ea), FuzzyMatch(score: sb, edit_distance: eb) -> {
+    FuzzyMatch(score: sa, edit_distance: ea),
+      FuzzyMatch(score: sb, edit_distance: eb)
+    -> {
       case sa >=. sb {
         True -> ea <= eb
         False -> False

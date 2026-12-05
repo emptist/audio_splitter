@@ -18,23 +18,18 @@
 ////
 //// See anchor_extractor.gleam and trigram_alignment.gleam for details.
 
+import audio_splitter/anchor_extractor.{
+  type BoundaryAnchor, BoundaryAnchor, extract_anchors,
+}
+import audio_splitter/dialogue_types.{type SpeakerLabel, type Turn}
+import audio_splitter/trigram_alignment.{
+  type Confidence, Exact, Fallback, align_boundaries,
+}
+import audio_splitter/whisper_driver.{type Segment, type Word, Word}
 import gleam/int
 import gleam/list
-import gleam/option.{type Option, Some, None}
+import gleam/option.{type Option, None, Some}
 import gleam/string
-import audio_splitter/dialogue_types.{type SpeakerLabel, type Turn}
-import audio_splitter/whisper_driver.{type Word, type Segment, Word}
-import audio_splitter/anchor_extractor.{
-  type BoundaryAnchor,
-  BoundaryAnchor,
-  extract_anchors,
-}
-import audio_splitter/trigram_alignment.{
-  type Confidence,
-  Fallback,
-  Exact,
-  align_boundaries,
-}
 
 // ── Public types (stable, used by splitter/manifest/CLI) ────────────────────
 
@@ -87,14 +82,15 @@ fn do_align(
 
   // Each interior boundary: observed trigram timestamp + confidence.
   // Fallback boundaries (trigram failed) use proportional estimate.
-  let boundary_data = list.index_map(results, fn(r, i) {
-    let anchor = nth_anchor(anchors, i)
-    let boundary = case r.confidence {
-      Fallback -> estimate_from_anchor(anchor, words, audio_duration_s)
-      _ -> r.boundary_s
-    }
-    #(boundary, r.confidence)
-  })
+  let boundary_data =
+    list.index_map(results, fn(r, i) {
+      let anchor = nth_anchor(anchors, i)
+      let boundary = case r.confidence {
+        Fallback -> estimate_from_anchor(anchor, words, audio_duration_s)
+        _ -> r.boundary_s
+      }
+      #(boundary, r.confidence)
+    })
 
   let boundaries = list.map(boundary_data, fn(p) { p.0 })
   let boundary_confidences = list.map(boundary_data, fn(p) { p.1 })
@@ -111,13 +107,14 @@ fn do_align(
 fn nth_anchor(anchors: List(BoundaryAnchor), idx: Int) -> BoundaryAnchor {
   case list.drop(anchors, idx) {
     [h, ..] -> h
-    _ -> BoundaryAnchor(
-      turn_before_index: 0,
-      turn_after_index: 0,
-      last_tokens: [],
-      first_tokens: [],
-      expected_whisper_index: 0.0,
-    )
+    _ ->
+      BoundaryAnchor(
+        turn_before_index: 0,
+        turn_after_index: 0,
+        last_tokens: [],
+        first_tokens: [],
+        expected_whisper_index: 0.0,
+      )
   }
 }
 
@@ -132,10 +129,11 @@ fn estimate_from_anchor(
   let total = list.length(words)
   case total {
     0 -> 0.0
-    1 -> case list.first(words) {
-      Ok(w) -> w.end
-      Error(_) -> 0.0
-    }
+    1 ->
+      case list.first(words) {
+        Ok(w) -> w.end
+        Error(_) -> 0.0
+      }
     _ -> {
       let clamped = clamp_float(pos, 0.0, int.to_float(total - 1))
       let lo_idx = trunc_float(clamped)
@@ -163,10 +161,11 @@ fn nth_word(words: List(Word), idx: Int) -> Option(Word) {
 fn clamp_float(v: Float, lo: Float, hi: Float) -> Float {
   case v <. lo {
     True -> lo
-    False -> case v >. hi {
-      True -> hi
-      False -> v
-    }
+    False ->
+      case v >. hi {
+        True -> hi
+        False -> v
+      }
   }
 }
 
@@ -208,7 +207,11 @@ fn enforce_monotonic(values: List(Float)) -> List(Float) {
 /// exchanges spread over 0.7s of artificial audio.
 const min_boundary_gap: Float = 0.01
 
-fn enforce_tail(values: List(Float), last: Float, acc: List(Float)) -> List(Float) {
+fn enforce_tail(
+  values: List(Float),
+  last: Float,
+  acc: List(Float),
+) -> List(Float) {
   case values {
     [] -> acc
     [v, ..rest] -> {
@@ -236,38 +239,47 @@ fn build_aligned_turns(
       let confs = turn_confidences(boundary_confs, list.length(turns))
       // Gleam 1.19 stdlib has no list.map3 — use indexed map on turns,
       // then look up pairs[i] and confs[i] by index.
-      Ok(list.index_map(turns, fn(turn, i) {
-        let pair = case list.drop(pairs, i) {
-          [p, ..] -> p
-          _ -> #(0.0, 0.0)
-        }
-        let conf = case list.drop(confs, i) {
-          [c, ..] -> c
-          _ -> Fallback
-        }
-        let #(start, end) = pair
-        AlignedTurn(
-          index: turn.index,
-          speaker_label: turn.speaker_label,
-          text: turn.text,
-          word_count: count_words(turn.text),
-          audio_start_s: start,
-          audio_end_s: end,
-          confidence: conf,
-        )
-      }))
+      Ok(
+        list.index_map(turns, fn(turn, i) {
+          let pair = case list.drop(pairs, i) {
+            [p, ..] -> p
+            _ -> #(0.0, 0.0)
+          }
+          let conf = case list.drop(confs, i) {
+            [c, ..] -> c
+            _ -> Fallback
+          }
+          let #(start, end) = pair
+          AlignedTurn(
+            index: turn.index,
+            speaker_label: turn.speaker_label,
+            text: turn.text,
+            word_count: count_words(turn.text),
+            audio_start_s: start,
+            audio_end_s: end,
+            confidence: conf,
+          )
+        }),
+      )
     }
-    False -> Error(ComputationFailed(
-      "turn count (" <> int.to_string(list.length(turns)) <>
-      ") != boundary pairs (" <> int.to_string(list.length(pairs)) <> ")",
-    ))
+    False ->
+      Error(ComputationFailed(
+        "turn count ("
+        <> int.to_string(list.length(turns))
+        <> ") != boundary pairs ("
+        <> int.to_string(list.length(pairs))
+        <> ")",
+      ))
   }
 }
 
 /// boundary_confs has N-1 entries for N turns (interior boundaries only).
 /// Turn[0] confidence = Exact (start=0.0 is always right).
 /// Turn[i] confidence = boundary_confs[i-1] (the boundary between turn[i-1] and turn[i]).
-fn turn_confidences(boundary_confs: List(Confidence), turn_count: Int) -> List(Confidence) {
+fn turn_confidences(
+  boundary_confs: List(Confidence),
+  turn_count: Int,
+) -> List(Confidence) {
   case turn_count {
     0 -> []
     1 -> [Exact]
@@ -278,7 +290,10 @@ fn turn_confidences(boundary_confs: List(Confidence), turn_count: Int) -> List(C
   }
 }
 
-fn pair_consecutive_floats(values: List(Float), acc: List(#(Float, Float))) -> List(#(Float, Float)) {
+fn pair_consecutive_floats(
+  values: List(Float),
+  acc: List(#(Float, Float)),
+) -> List(#(Float, Float)) {
   case values {
     [] -> list.reverse(acc)
     [_] -> list.reverse(acc)

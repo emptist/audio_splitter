@@ -18,10 +18,12 @@
 ////
 //// Pure module — no I/O. Caller reads the file and hands the string over.
 
+import audio_splitter/dialogue_types.{
+  type SpeakerLabel, type Turn, Turn, label_from_letter,
+}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
-import audio_splitter/dialogue_types.{type SpeakerLabel, type Turn, Turn, label_from_letter}
 
 /// Accumulator state for the fold.
 type ParseState {
@@ -78,7 +80,12 @@ fn finalize_pending(state: ParseState) -> ParseState {
   case state.pending_speaker {
     None -> state
     Some(label) -> {
-      let turn = Turn(index: state.index, speaker_label: label, text: string.trim(state.pending_text))
+      let turn =
+        Turn(
+          index: state.index,
+          speaker_label: label,
+          text: string.trim(state.pending_text),
+        )
       ParseState(
         index: state.index + 1,
         turns: [turn, ..state.turns],
@@ -96,14 +103,16 @@ pub fn parse_speaker_line(line: String) -> Option(#(SpeakerLabel, String)) {
   case string.starts_with(trimmed, "D:") {
     True ->
       case label_from_letter("D") {
-        Some(label) -> Some(#(label, string.trim(string.drop_start(trimmed, 2))))
+        Some(label) ->
+          Some(#(label, string.trim(string.drop_start(trimmed, 2))))
         None -> None
       }
     False ->
       case string.starts_with(trimmed, "P:") {
         True ->
           case label_from_letter("P") {
-            Some(label) -> Some(#(label, string.trim(string.drop_start(trimmed, 2))))
+            Some(label) ->
+              Some(#(label, string.trim(string.drop_start(trimmed, 2))))
             None -> None
           }
         False -> None

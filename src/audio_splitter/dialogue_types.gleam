@@ -14,16 +14,22 @@ import gleam/option.{type Option, None, Some}
 import gleam/string
 
 /// Generic speaker position A — the first speaker in a two-way dialogue.
-pub type SpeakerA { SpeakerA }
+pub type SpeakerA {
+  SpeakerA
+}
 
 /// Generic speaker position B — the second speaker in a two-way dialogue.
-pub type SpeakerB { SpeakerB }
+pub type SpeakerB {
+  SpeakerB
+}
 
 /// Domain alias — medical English calls SpeakerA "Doctor".
-pub type Doctor = SpeakerA
+pub type Doctor =
+  SpeakerA
 
 /// Domain alias — medical English calls SpeakerB "Patient".
-pub type Patient = SpeakerB
+pub type Patient =
+  SpeakerB
 
 /// The speaker label that appeared at the start of a transcript line.
 /// Wraps SpeakerA or SpeakerB so Turn.speaker_label can hold either in a list.

@@ -1,27 +1,24 @@
+import audio_splitter/aligner
+import audio_splitter/anchor_extractor
+import audio_splitter/dialogue_types.{
+  LabelDoctor, LabelPatient, SpeakerA, SpeakerB, Turn,
+}
+import audio_splitter/transcript_parser as parser
+import audio_splitter/trigram_alignment as trigram
+import audio_splitter/whisper_driver.{Segment, Word}
+import audio_splitter/word_matcher.{
+  type Token, ExactMatch, FuzzyMatch, NoMatch, PrefixMatch, Token, match_token,
+  normalize, tokenize,
+}
 import gleam/float
 import gleam/list
 import gleam/option.{Some}
 import gleeunit
 import gleeunit/should
-import audio_splitter/aligner
-import audio_splitter/anchor_extractor
-import audio_splitter/dialogue_types.{LabelDoctor, LabelPatient, SpeakerA, SpeakerB, Turn}
-import audio_splitter/transcript_parser as parser
-import audio_splitter/trigram_alignment as trigram
-import audio_splitter/whisper_driver.{Segment, Word}
-import audio_splitter/word_matcher.{
-  type Token,
-  Token,
-  match_token,
-  tokenize,
-  normalize,
-  ExactMatch,
-  PrefixMatch,
-  FuzzyMatch,
-  NoMatch,
-}
 
-pub fn main() { gleeunit.main() }
+pub fn main() {
+  gleeunit.main()
+}
 
 // ── count_words ───────────────────────────────────────────────────────────
 
@@ -37,21 +34,13 @@ pub fn count_words_test() {
 
 pub fn flatten_words_test() {
   let segments = [
-    Segment(
-      text: "a b",
-      start: 0.0,
-      end: 0.5,
-      words: [
-        Word(text: "a", start: 0.0, end: 0.2, probability: 1.0, segment_index: 0),
-        Word(text: "b", start: 0.3, end: 0.5, probability: 1.0, segment_index: 0),
-      ],
-    ),
-    Segment(
-      text: "c",
-      start: 0.5,
-      end: 0.7,
-      words: [Word(text: "c", start: 0.5, end: 0.7, probability: 1.0, segment_index: 0)],
-    ),
+    Segment(text: "a b", start: 0.0, end: 0.5, words: [
+      Word(text: "a", start: 0.0, end: 0.2, probability: 1.0, segment_index: 0),
+      Word(text: "b", start: 0.3, end: 0.5, probability: 1.0, segment_index: 0),
+    ]),
+    Segment(text: "c", start: 0.5, end: 0.7, words: [
+      Word(text: "c", start: 0.5, end: 0.7, probability: 1.0, segment_index: 0),
+    ]),
   ]
   let flat = aligner.flatten_words(segments)
   should.equal(list.length(flat), 3)
@@ -61,7 +50,9 @@ pub fn flatten_words_test() {
 // ── align_turns edge cases ─────────────────────────────────────────────────
 
 pub fn align_no_turns_test() {
-  let words = [Word(text: "hi", start: 0.0, end: 0.1, probability: 1.0, segment_index: 0)]
+  let words = [
+    Word(text: "hi", start: 0.0, end: 0.1, probability: 1.0, segment_index: 0),
+  ]
   case aligner.align_turns([], words, 5.0) {
     Error(aligner.EmptyTranscript) -> Nil
     _ -> panic
@@ -69,7 +60,9 @@ pub fn align_no_turns_test() {
 }
 
 pub fn align_no_words_test() {
-  let turns = [Turn(index: 0, speaker_label: LabelDoctor(SpeakerA), text: "hello")]
+  let turns = [
+    Turn(index: 0, speaker_label: LabelDoctor(SpeakerA), text: "hello"),
+  ]
   case aligner.align_turns(turns, [], 5.0) {
     Error(aligner.NoWordTimestamps) -> Nil
     _ -> panic
@@ -78,7 +71,9 @@ pub fn align_no_words_test() {
 
 pub fn align_single_turn_anchors_test() {
   let turns = [Turn(index: 0, speaker_label: LabelDoctor(SpeakerA), text: "hi")]
-  let words = [Word(text: "hi", start: 0.5, end: 0.7, probability: 1.0, segment_index: 0)]
+  let words = [
+    Word(text: "hi", start: 0.5, end: 0.7, probability: 1.0, segment_index: 0),
+  ]
   case aligner.align_turns(turns, words, 5.0) {
     Ok(aligned) -> {
       case list.first(aligned) {
@@ -104,7 +99,9 @@ pub fn extract_anchors_no_turns_test() {
 }
 
 pub fn extract_anchors_one_turn_test() {
-  let turns = [Turn(index: 0, speaker_label: LabelDoctor(SpeakerA), text: "hello world")]
+  let turns = [
+    Turn(index: 0, speaker_label: LabelDoctor(SpeakerA), text: "hello world"),
+  ]
   should.equal(anchor_extractor.extract_anchors(turns, 100), [])
 }
 
@@ -193,7 +190,9 @@ pub fn match_no_match_test() {
 // ── trigram_alignment: align_boundaries ───────────────────────────────────
 
 pub fn trigram_empty_anchors_test() {
-  let words = [Word(text: "a", start: 0.0, end: 0.1, probability: 1.0, segment_index: 0)]
+  let words = [
+    Word(text: "a", start: 0.0, end: 0.1, probability: 1.0, segment_index: 0),
+  ]
   let results = trigram.align_boundaries([], words)
   should.equal(list.length(results), 0)
 }
@@ -232,11 +231,17 @@ pub fn trigram_perfect_match_test() {
 // ── transcript_parser ──────────────────────────────────────────────────────
 
 pub fn parse_speaker_line_doctor_test() {
-  should.equal(parser.parse_speaker_line("D: hello"), Some(#(LabelDoctor(SpeakerA), "hello")))
+  should.equal(
+    parser.parse_speaker_line("D: hello"),
+    Some(#(LabelDoctor(SpeakerA), "hello")),
+  )
 }
 
 pub fn parse_speaker_line_patient_test() {
-  should.equal(parser.parse_speaker_line("P: hi there"), Some(#(LabelPatient(SpeakerB), "hi there")))
+  should.equal(
+    parser.parse_speaker_line("P: hi there"),
+    Some(#(LabelPatient(SpeakerB), "hi there")),
+  )
 }
 
 pub fn parse_empty_test() {
@@ -248,15 +253,21 @@ pub fn parse_basic_dialogue_test() {
   let turns = parser.parse_transcript(raw)
   should.equal(list.length(turns), 3)
   should.equal(list.map(turns, fn(t) { t.index }), [0, 1, 2])
-  should.equal(list.map(turns, fn(t) { t.speaker_label }), [LabelDoctor(SpeakerA), LabelPatient(SpeakerB), LabelDoctor(SpeakerA)])
+  should.equal(list.map(turns, fn(t) { t.speaker_label }), [
+    LabelDoctor(SpeakerA),
+    LabelPatient(SpeakerB),
+    LabelDoctor(SpeakerA),
+  ])
 }
 
 pub fn parse_continuation_line_test() {
-  let raw = "D: I thought it might be a\nchest infection or something\nP: Oh I see"
+  let raw =
+    "D: I thought it might be a\nchest infection or something\nP: Oh I see"
   let turns = parser.parse_transcript(raw)
   should.equal(list.length(turns), 2)
   case turns {
-    [Turn(text: t, ..), _] -> should.equal(t, "I thought it might be a chest infection or something")
+    [Turn(text: t, ..), _] ->
+      should.equal(t, "I thought it might be a chest infection or something")
     _ -> panic
   }
 }
