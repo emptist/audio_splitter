@@ -26,3 +26,4 @@ tmp/
 
 # BEAM crash dumps
 erl_crash.dump
+.trae/*
